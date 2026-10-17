@@ -7,6 +7,10 @@ using namespace std;
 #include <random>
 #include <thread>
 #include <functional>
+#include <utility>
+#include "absl/container/flat_hash_set.h"
+
+absl::flat_hash_set<pair<uint64_t, uint64_t>> backward_positions;
 
 uint64_t SOLVED_CORNER = 0b00111'00110'00101'00100'00011'00010'00001'00000;
 uint64_t SOLVED_EDGE = 0b01011'01010'01001'01000'00111'00110'00101'00100'00011'00010'00001'00000;
@@ -18,11 +22,12 @@ struct search_data
 {
   uint64_t best_corner_position = 0;
   uint64_t best_edge_position = 0;
-  uint64_t counter = 0;
-  int max_solved_pieces = 0;
+  int eval = 0;
+  int oriented_edges = 0;
   bool solved = false;
   bool found_better = true;
-  int min_move_num = 0;
+  bool phase = false;
+  bool found = false;
   vector<int> path;
   vector<int> stored_path;
 };
@@ -46,28 +51,36 @@ uint64_t turn_piece(uint64_t pos, int p0[2], int p1[2], int p2[2], int p3[2], ui
 void turn(int move, int index, uint64_t *corner, uint64_t *edge);
 void turn_string(string move);
 void tables();
-void go_depth(int depth, int max_depth, uint64_t corner_search_pos, uint64_t edge_search_pos, int start, int last_move, search_data &data);
-void search(int max_depth, uint64_t corner_search_pos, uint64_t edge_search_pos, search_data &data);
-void check_position(uint64_t corner_pos, uint64_t edge_pos, int move_num, search_data &data);
+void go_depth(int depth, int max_depth, uint64_t corner_search_pos, uint64_t edge_search_pos, int start, int last_move, search_data &data_set);
+void search(int max_depth, uint64_t corner_search_pos, uint64_t edge_search_pos, search_data &data_set);
+void check_position(uint64_t corner_pos, uint64_t edge_pos, int move_num, search_data &data_set);
 void generate_scramble();
-
+void backwards_search(int depth, int max_depth, uint64_t corner_search_pos, uint64_t edge_search_pos, int last_move, search_data &data_set);
 int main()
 {
+  search_data back;
+  backward_positions.reserve(8'240'087);
   tables();
+  backwards_search(0, 6, SOLVED_CORNER, SOLVED_EDGE, 100, back);
+
 
   search_data data;
-  int auto_depth = 5;
-  int max_depth = 6;
+  int depth = 6;
+  int max_depth = 8;
   auto start = chrono::steady_clock::now();
   int solved_count = 0;
-  int repeat = 100;
+  int repeat = 20;
+  int auto_depth;
+  int avg_move_count = 0;
   for (int i = 0; i < repeat; ++i)
   {
+    data.found = false;
     data.solved = false;
     data.found_better = true;
-    data.max_solved_pieces = 0;
-    data.min_move_num = 0;
-    auto_depth = 5;
+    data.oriented_edges = 0;
+    data.phase = false;
+    data.eval = 0;
+    auto_depth = depth;
     data.path.clear();
     data.stored_path.clear();
     generate_scramble();
@@ -92,6 +105,7 @@ int main()
     if (data.solved)
     {
       ++solved_count;
+      avg_move_count += data.path.size();
     }
     cout << "Finished " << i + 1 << "/" << repeat << ", solved " << solved_count << endl;
   }
@@ -99,6 +113,7 @@ int main()
   auto end = chrono::steady_clock::now();
   chrono::duration<double> elapsed = end - start;
   cout << "Time: " << elapsed.count() << " seconds\n";
+  cout << "average move count: " << avg_move_count / solved_count << "\n";
   return 0;
 }
 
@@ -109,55 +124,61 @@ void generate_scramble()
   mt19937 generator(random_device{}());
   uniform_int_distribution<int> range(0, 17);
   int move;
-  for (int i = 0; i < 14; ++i)
+  for (int i = 0; i < 20; ++i)
   {
     int move = range(generator);
     turn(move / 3, move % 3, &corner_position, &edge_position);
   }
 }
 
-void go_depth(int depth, int max_depth, uint64_t corner_search_pos, uint64_t edge_search_pos, int start, int last_move, search_data &data)
+void go_depth(int depth, int max_depth, uint64_t corner_search_pos, uint64_t edge_search_pos, int start, int last_move, search_data &data_set)
 {
   uint64_t corner_search_pos_copy = corner_search_pos;
   uint64_t edge_search_pos_copy = edge_search_pos;
-  check_position(corner_search_pos_copy, edge_search_pos_copy, start + depth, data);
-  if (depth < max_depth && !data.solved)
+  check_position(corner_search_pos_copy, edge_search_pos_copy, start + depth, data_set);
+  if (depth < max_depth && !data_set.solved)
   {
     for (int move = 0; move < 6; move++)
     {
-      if (!(last_move == move || last_move + 3 == move))
-      {
-        for (int index = 0; index < 3; index++)
-        {
-          data.counter += 1;
-          data.path[start + depth] = move * 3 + index;
-          corner_search_pos_copy = corner_search_pos;
-          edge_search_pos_copy = edge_search_pos;
-          turn(move, index, &corner_search_pos_copy, &edge_search_pos_copy);
-          check_position(corner_search_pos_copy, edge_search_pos_copy, start + depth + 1, data);
-          go_depth(depth + 1, max_depth, corner_search_pos_copy, edge_search_pos_copy, start, move, data);
+      if (!(last_move == move || last_move + 3 == move)){
+        for (int index = 0; index < 3; index++){
+          if(data_set.phase && (move%3 == 1) && index != 2){
+            continue;
+          }
+          else{
+            data_set.path[start + depth] = move * 3 + index;
+            corner_search_pos_copy = corner_search_pos;
+            edge_search_pos_copy = edge_search_pos;
+            turn(move, index, &corner_search_pos_copy, &edge_search_pos_copy);
+
+            go_depth(depth + 1, max_depth, corner_search_pos_copy, edge_search_pos_copy, start, move, data_set);
+          }
         }
       }
     }
   }
 }
 
-void search(int max_depth, uint64_t corner_search_pos, uint64_t edge_search_pos, search_data &data)
+void search(int max_depth, uint64_t corner_search_pos, uint64_t edge_search_pos, search_data &data_set)
 {
   string names[18] = {"first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth"};
-  data.path = data.stored_path;
-  int start = data.path.size();
-  data.path.resize(start + max_depth);
-  check_position(corner_search_pos, edge_search_pos, start, data);
-  if (data.solved || max_depth == 0)
+  uint64_t orientation_mask = 0b10000'10000'10000'10000'10000'10000'10000'10000'10000'10000'10000'10000;
+  data_set.phase = (edge_search_pos & orientation_mask) == 0;
+  data_set.path = data_set.stored_path;
+  int start = data_set.path.size();
+  data_set.path.resize(start + max_depth);
+  check_position(corner_search_pos, edge_search_pos, start, data_set);
+  if (data_set.solved || max_depth == 0)
   {
     return;
   }
   for (int i = 0; i < 18; ++i)
   {
-    workers_data[i] = data;
-    workers_data[i].counter = 0;
+    workers_data[i] = data_set;
     workers_data[i].found_better = false;
+    if (data_set.phase && (i / 3) % 3 == 1 && i % 3 != 2){
+      continue;
+    }
     workers_data[i].path[start] = i;
     uint64_t start_corner = corner_search_pos;
     uint64_t start_edge = edge_search_pos;
@@ -165,53 +186,96 @@ void search(int max_depth, uint64_t corner_search_pos, uint64_t edge_search_pos,
     workers[i] = thread(go_depth, 1, max_depth, start_corner, start_edge, start, i / 3, ref(workers_data[i]));
   }
   for (int i = 0; i < 18; ++i){
-    workers[i].join();
-    data.counter += workers_data[i].counter;
-  }
-  int max = workers_data[0].max_solved_pieces;
-  int best_worker = 0;
-  int min_moves = workers_data[0].min_move_num;
-  for (int i = 1; i < 18; ++i){
-    if(workers_data[i].max_solved_pieces > max || (workers_data[i].max_solved_pieces == max && min_moves > workers_data[i].min_move_num)){
-      max = workers_data[i].max_solved_pieces;
-      best_worker = i;
-      min_moves = workers_data[i].min_move_num;
+    if (workers[i].joinable()){
+      workers[i].join();
     }
   }
-  data.best_corner_position = workers_data[best_worker].best_corner_position;
-  data.best_edge_position = workers_data[best_worker].best_edge_position;
-  data.stored_path = workers_data[best_worker].stored_path;
-  data.found_better = data.found_better || workers_data[best_worker].found_better;
-  data.max_solved_pieces = workers_data[best_worker].max_solved_pieces;
-  data.min_move_num = workers_data[best_worker].min_move_num;
-  data.solved = workers_data[best_worker].solved;
+  int best_eval = workers_data[0].eval;
+  int best_worker = 0;
+  for (int i = 1; i < 18; ++i){
+    if(workers_data[i].eval > best_eval){
+      best_eval = workers_data[i].eval;
+      best_worker = i;
+    }
+  }
+  data_set.best_corner_position = workers_data[best_worker].best_corner_position;
+  data_set.best_edge_position = workers_data[best_worker].best_edge_position;
+  data_set.phase = (data_set.best_edge_position & orientation_mask) == 0;
+  data_set.found = workers_data[best_worker].found;
+  data_set.oriented_edges = workers_data[best_worker].oriented_edges;
+  data_set.stored_path = workers_data[best_worker].stored_path;
+  data_set.found_better = data_set.found_better || workers_data[best_worker].found_better;
+  data_set.eval = workers_data[best_worker].eval;
+  data_set.solved = workers_data[best_worker].solved;
 
 }
 
-void check_position(uint64_t corner_pos, uint64_t edge_pos, int move_num, search_data &data)
+
+
+void backwards_search(int depth, int max_depth, uint64_t corner_search_pos, uint64_t edge_search_pos, int last_move, search_data &data_set){
+  uint64_t corner_search_pos_copy;
+  uint64_t edge_search_pos_copy;
+
+  for (int move = 0; move < 6; move++)
+  {
+    if (!(last_move == move || last_move + 3 == move))
+    {
+      for (int index = 0; index < 3; index++){
+        corner_search_pos_copy = corner_search_pos;
+        edge_search_pos_copy = edge_search_pos;
+        turn(move, index, &corner_search_pos_copy, &edge_search_pos_copy);
+        backward_positions.insert({corner_search_pos_copy, edge_search_pos_copy});
+
+        if (depth + 1 < 6){
+          backwards_search(depth + 1, max_depth, corner_search_pos_copy, edge_search_pos_copy, move, data_set);
+        }
+      }
+    }
+  }
+}
+
+void check_position(uint64_t corner_pos, uint64_t edge_pos, int move_num, search_data &data_set)
 {
+  if (data_set.solved){
+    return;
+  }
   uint64_t c_mask = 0b00001'00001'00001'00001'00001'00001'00001'00001;
   uint64_t e_mask = 0b00001'00001'00001'00001'00001'00001'00001'00001'00001'00001'00001'00001;
   uint64_t c_difference = corner_pos ^ SOLVED_CORNER;
   uint64_t e_difference = edge_pos ^ SOLVED_EDGE;
   uint64_t c_combined = c_difference | (c_difference >> 1) | (c_difference >> 2) | (c_difference >> 3) | (c_difference >> 4);
   uint64_t e_combined = e_difference | (e_difference >> 1) | (e_difference >> 2) | (e_difference >> 3) | (e_difference >> 4);
+
   int solved_pieces = __popcnt64((~c_combined) & c_mask) + __popcnt64((~e_combined) & e_mask);
-  if (solved_pieces > data.max_solved_pieces || (solved_pieces == data.max_solved_pieces && move_num < data.min_move_num))
-  {
-    data.min_move_num = move_num;
-    data.found_better = true;
-    data.max_solved_pieces = solved_pieces;
-    data.stored_path.assign(data.path.begin(), data.path.begin() + move_num);
-    data.best_corner_position = corner_pos;
-    data.best_edge_position = edge_pos;
+  int oriented_edges = __popcnt64((~edge_pos) & (e_mask << 4));
+  bool found = !data_set.found && backward_positions.find({corner_pos, edge_pos}) != backward_positions.end();
+  int eval = 100 * solved_pieces + 10000 * oriented_edges - move_num;
+  if (solved_pieces == 20){
+    data_set.solved = true;
+    data_set.eval = 20000000 - move_num;
+    data_set.best_corner_position = corner_pos;
+    data_set.best_edge_position = edge_pos;
+    data_set.oriented_edges = oriented_edges;
+    data_set.stored_path.assign(data_set.path.begin(), data_set.path.begin() + move_num);
+  }else if(found && data_set.eval < 1000000){
+    data_set.found = true;
+    data_set.best_corner_position = corner_pos;
+    data_set.best_edge_position = edge_pos;
+    data_set.found_better = true;
+    data_set.eval = 10000000 - move_num;
+    data_set.oriented_edges = oriented_edges;
+    data_set.stored_path.assign(data_set.path.begin(), data_set.path.begin() + move_num);
+  }else if (eval > data_set.eval){
+    data_set.found_better = true;
+    data_set.eval = eval;
+    data_set.oriented_edges = oriented_edges;
+    data_set.stored_path.assign(data_set.path.begin(), data_set.path.begin() + move_num);
+    data_set.best_corner_position = corner_pos;
+    data_set.best_edge_position = edge_pos;
   }
-  if (solved_pieces == 20)
-  {
-    data.solved = true;
-  }
-  data.counter += 1;
 }
+
+
 
 uint64_t turn_piece(uint64_t pos, int p0[2], int p1[2], int p2[2], int p3[2], uint64_t mask)
 {

@@ -7,11 +7,15 @@
             "args": [
                 "/Zi",
                 "/EHsc",
+                "/MD",
                 "/nologo",
                 "/Fe${fileDirname}\\${fileBasenameNoExtension}.exe",
                 "${file}",
                 "/std:c++17",
-                "/O2"
+                "/O2",
+                "/I${env:LOCALAPPDATA}\\cpp-libs\\abseil\\20260817.0\\install\\include",
+                "/link",
+                "${env:LOCALAPPDATA}\\cpp-libs\\abseil\\20260817.0\\install\\lib\\abseil.lib"
             ],
             "options": {
                 "cwd": "${fileDirname}"
