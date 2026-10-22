@@ -9,13 +9,11 @@
                 "/EHsc",
                 "/MD",
                 "/nologo",
-                "/Fe${fileDirname}\\${fileBasenameNoExtension}.exe",
-                "${file}",
+                "/Fe${workspaceFolder}\\main.exe",
+                "${workspaceFolder}\\main.cpp",
+                "${workspaceFolder}\\pruning_tables.cpp",
                 "/std:c++17",
-                "/O2",
-                "/I${env:LOCALAPPDATA}\\cpp-libs\\abseil\\20260817.0\\install\\include",
-                "/link",
-                "${env:LOCALAPPDATA}\\cpp-libs\\abseil\\20260817.0\\install\\lib\\abseil.lib"
+                "/O2"
             ],
             "options": {
                 "cwd": "${fileDirname}"
