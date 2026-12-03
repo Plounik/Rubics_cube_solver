@@ -1,4 +1,7 @@
 #include <algorithm>
+#include <array>
+#include <immintrin.h>
+#include <intrin.h>
 #include <cstdint>
 #include <iostream>
 #include <string>
@@ -8,11 +11,11 @@
 #include <thread>
 #include <functional>
 #include "pruning_tables.h"
-
+#include <atomic>
 
 using namespace std;
 
-constexpr int domino_buffer = 1;
+int domino_buffer = -1; 
 
 uint64_t SOLVED_CORNER = 0b00111'00110'00101'00100'00011'00010'00001'00000;
 uint64_t SOLVED_EDGE = 0b01011'01010'01001'01000'00111'00110'00101'00100'00011'00010'00001'00000;
@@ -31,7 +34,6 @@ struct search_data
   int domino_states = 0;
 };
 
-
 int U[3][8][2];
 int F[3][8][2];
 int R[3][8][2];
@@ -39,6 +41,8 @@ int D[3][8][2];
 int B[3][8][2];
 int L[3][8][2];
 
+
+atomic<int> best_distance{-1};
 int (*face1[6])[8][2] = {U, F, R, D, B, L};
 uint64_t masks[6][2];
 uint64_t c_masks[6][2];
@@ -60,7 +64,7 @@ size_t get_index_corner_edge(int corner, int edge);
 int get_distance_two(uint64_t corner, uint64_t edge);
 int check_domino(uint64_t corner_pos, uint64_t edge_pos, int move_num, search_data &data_set);
 int check_position(uint64_t corner_pos, uint64_t edge_pos, int move_num, int remaining, search_data &data_set);
-void go_depth_domino(int depth, int max_depth, uint64_t corner_search_pos, uint64_t edge_search_pos, int start, search_data &data_set);
+void go_depth_domino(int depth, int max_depth, uint64_t corner_search_pos, uint64_t edge_search_pos, int start, search_data &data_set, int last_move);
 void go_depth(int depth, int max_depth, uint64_t corner_search_pos, uint64_t edge_search_pos, int start, int last_move, search_data &data_set);
 void search(uint64_t corner_search_pos, uint64_t edge_search_pos, search_data &data_set);
 uint64_t turn_piece(uint64_t pos, int p0[2], int p1[2], int p2[2], int p3[2], uint64_t mask);
@@ -72,11 +76,13 @@ int main()
   if (!load_phase_one_pruner_table() || !load_phase_two_pruner_tables())
     return 1;
   tables();
-
-  auto start = chrono::steady_clock::now();
+  compact_mid(SOLVED_EDGE); 
   int solved_count = 0;
-  int repeat = 1000;
+  int repeat;
   int avg_move_count = 0;
+  cout << "How many repetitions? ";
+  cin >> repeat;
+  auto start = chrono::steady_clock::now();
   for (int i = 0; i < repeat; ++i)
   {
     search_data data;
@@ -87,10 +93,13 @@ int main()
       ++solved_count;
       avg_move_count += data.stored_path.size();
     }
-    cout << "Finished " << i + 1 << "/" << repeat << ", solved " << solved_count << endl;
+    if ((i + 1) % 100 == 0){
+      cout << "Finished " << i + 1 << "/" << repeat << ", solved " << solved_count << endl;
+    }
+    
   }
   chrono::duration<double> elapsed = chrono::steady_clock::now() - start;
-  cout << "Avarage solve time: " << double(elapsed.count()*1000 / repeat) << " ms\n";
+  cout << "Avarage solve time: " << double(elapsed.count() * 1000 / repeat) << " ms\n";
   if (solved_count != 0)
     cout << "Average move count: " << double(avg_move_count) / solved_count << "\n";
   return 0;
@@ -134,37 +143,34 @@ int compact_corner(uint64_t pos)
 
 int compact_edge(uint64_t pos)
 {
-  int index = 0;
-  for (int i = 10; i >= 0; --i)
-  {
-    int orientation = (pos >> (i * 5 + 4)) & 1;
-    index = (index << 1) | orientation;
-  }
-  return index;
+  constexpr uint64_t orientation_mask = 0x42108421084210ULL; // Bit 4 of the first 11 edges.
+  return int(_pext_u64(pos, orientation_mask));
 }
 
 int compact_mid(uint64_t pos)
 {
-  uint64_t mask_mid = 0b00100'00100'00100'00100'00100'00100'00100'00100'00100'00100'00100'00100;
-  pos = pos & mask_mid;
-  uint16_t pos_copy = 0;
-  for (int i = 11; i >= 0; --i)
+  static const array<int, 4096> middle_indexes = []
   {
-    pos_copy = (pos_copy << 1) | ((pos >> (i * 5 + 2)) & 1);
-  }
-  int index = 0;
-  int found = 0;
-
-  for (int k = 0; k < 12; ++k)
-  {
-    if (pos_copy & (1 << k))
+    array<int, 4096> indexes{};
+    for (int pattern = 0; pattern < 4096; ++pattern)
     {
-      ++found;
-      index += choose(k, found);
+      int found = 0;
+      for (int k = 0; k < 12; ++k)
+      {
+        if (pattern & (1 << k))
+        {
+          ++found;
+          indexes[pattern] += choose(k, found);
+        }
+      }
     }
-  }
+    return indexes;
+  }();
 
-  return index;
+  constexpr uint64_t middle_edge_mask = 0x210842108421084ULL; // Bit 2 of all 12 edges.
+  int pattern = int(_pext_u64(pos, middle_edge_mask));
+
+  return middle_indexes[pattern];
 }
 
 size_t get_index_one(uint64_t corner, uint64_t edge)
@@ -172,42 +178,44 @@ size_t get_index_one(uint64_t corner, uint64_t edge)
   return (size_t(compact_corner(corner)) * 2048 + compact_edge(edge)) * 495 + compact_mid(edge);
 }
 
-int compact_corner_two(uint64_t pos)
+constexpr uint64_t piece_mask(uint64_t bits, int count)
 {
+  uint64_t result = 0;
+  for (int i = 0; i < count; ++i)
+    result |= bits << (5 * i);
+  return result;
+}
+
+template <int count, int bits>
+int permutation_index(uint64_t pieces)
+{
+  unsigned seen = 0;
   int index = 0;
-  for (int i = 0; i < 8; ++i)
+  for (int i = 0; i < count - 1; ++i)
   {
-    index *= 8 - i;
-    for (int j = i + 1; j < 8; ++j)
-      index += ((pos >> (5 * j)) & 7) < ((pos >> (5 * i)) & 7);
+    unsigned piece = (pieces >> (bits * i)) & ((1u << bits) - 1);
+    unsigned bit = 1u << piece;
+    // Count smaller pieces that have yet to appear.
+    index = index * (count - i) + int(piece) - int(__popcnt(seen & (bit - 1)));
+    seen |= bit;
   }
   return index;
+}
+
+int compact_corner_two(uint64_t pos)
+{
+  return permutation_index<8, 3>(_pext_u64(pos, piece_mask(7, 8)));
 }
 
 int compact_edge_two(uint64_t pos)
 {
-  pos = (pos & ((uint64_t{1} << 20) - 1)) | ((pos >> 20) & (((uint64_t{1} << 20) - 1) << 20));
-  int index = 0;
-  for (int i = 0; i < 8; ++i)
-  {
-    index *= 8 - i;
-    for (int j = i + 1; j < 8; ++j)
-      index += ((pos >> (5 * j)) & 15) < ((pos >> (5 * i)) & 15);
-  }
-  return index;
+  constexpr uint64_t outer = piece_mask(11, 4) | (piece_mask(11, 4) << 40);
+  return permutation_index<8, 3>(_pext_u64(pos, outer));
 }
 
 int compact_mid_two(uint64_t pos)
 {
-  pos >>= 20;
-  int index = 0;
-  for (int i = 0; i < 4; ++i)
-  {
-    index *= 4 - i;
-    for (int j = i + 1; j < 4; ++j)
-      index += ((pos >> (5 * j)) & 15) < ((pos >> (5 * i)) & 15);
-  }
-  return index;
+  return permutation_index<4, 2>(_pext_u64(pos, piece_mask(3, 4) << 20));
 }
 
 size_t get_index_edge_mid(int edge, int mid)
@@ -247,21 +255,31 @@ int check_domino(uint64_t corner_pos, uint64_t edge_pos, int move_num, search_da
 
 int check_position(uint64_t corner_pos, uint64_t edge_pos, int move_num, int remaining, search_data &data_set)
 {
-  if (get_distance_two(corner_pos, edge_pos) > remaining)
-    return 0;
   if (corner_pos != SOLVED_CORNER || edge_pos != SOLVED_EDGE)
+  {
+    if (remaining == 0 || get_distance_two(corner_pos, edge_pos) > remaining)
+      return 0;
     return 1;
+  }
 
   data_set.phase_two_found = true;
   if (!data_set.solved || move_num < int(data_set.stored_path.size()))
   {
     data_set.solved = true;
+
     data_set.stored_path.assign(data_set.path.begin(), data_set.path.begin() + move_num);
+    {
+      int current_best = best_distance.load();
+      while ((current_best == -1 || move_num < current_best) &&
+             !best_distance.compare_exchange_weak(current_best, move_num))
+      {
+      }
+    }
   }
   return 2;
 }
 
-void go_depth_domino(int depth, int max_depth, uint64_t corner_search_pos, uint64_t edge_search_pos, int start, search_data &data_set)
+void go_depth_domino(int depth, int max_depth, uint64_t corner_search_pos, uint64_t edge_search_pos, int start, search_data &data_set, int last_move)
 {
   int checked = check_domino(corner_search_pos, edge_search_pos, start + depth, data_set);
   if (checked == 0)
@@ -271,28 +289,41 @@ void go_depth_domino(int depth, int max_depth, uint64_t corner_search_pos, uint6
   {
     ++data_set.domino_states;
     int phase_two_start = start + depth;
+    int shared_best = best_distance.load();
     int phase_two_limit = 18;
+    if (shared_best != -1)
+      phase_two_limit = min(phase_two_limit, shared_best - phase_two_start - 1);
     if (data_set.solved)
       phase_two_limit = min(phase_two_limit, int(data_set.stored_path.size()) - phase_two_start - 1);
 
     int distance = get_distance_two(corner_search_pos, edge_search_pos);
-    for (int limit = distance; limit <= phase_two_limit; ++limit)
+    int total_distance = phase_two_start + distance;
+    if (shared_best == -1 || total_distance < shared_best)
     {
-      data_set.phase_two_found = false;
-      go_depth(0, limit, corner_search_pos, edge_search_pos, phase_two_start, -1, data_set);
-      if (data_set.phase_two_found)
-        break;
+      for (int limit = distance; limit <= phase_two_limit; ++limit)
+      {
+        data_set.phase_two_found = false;
+        go_depth(0, limit, corner_search_pos, edge_search_pos, phase_two_start, -1, data_set);
+        if (data_set.phase_two_found)
+          break;
+      }
     }
   }
 
-  if (depth >= max_depth)
+  if (depth >= max_depth || (data_set.solved && domino_buffer == -1))
     return;
   for (int move = 0; move < 18; ++move)
   {
+    if (((move / 3) % 3 == last_move / 3 || last_move / 3 == move / 3) && last_move >= 0)
+    {
+      continue;
+    }
     data_set.path[start + depth] = move;
     uint64_t corner_copy = corner_search_pos, edge_copy = edge_search_pos;
     turn(move / 3, move % 3, &corner_copy, &edge_copy);
-    go_depth_domino(depth + 1, max_depth, corner_copy, edge_copy, start, data_set);
+    go_depth_domino(depth + 1, max_depth, corner_copy, edge_copy, start, data_set, move);
+    if (data_set.solved && domino_buffer == -1)
+      return;
   }
 }
 
@@ -322,10 +353,12 @@ void go_depth(int depth, int max_depth, uint64_t corner_search_pos, uint64_t edg
 
 void search(uint64_t corner_search_pos, uint64_t edge_search_pos, search_data &data_set)
 {
+  best_distance = -1;
   data_set.path = data_set.stored_path;
   int start = int(data_set.path.size());
   int domino_depth = phase_one_distance(get_index_one(corner_search_pos, edge_search_pos));
-  int max_depth = domino_depth + domino_buffer;
+  bool first_solution_only = domino_buffer == -1;
+  int max_depth = domino_depth + (first_solution_only ? 0 : domino_buffer);
   data_set.best_path = max_depth;
   data_set.phase_start = start;
   data_set.solved = false;
@@ -333,9 +366,9 @@ void search(uint64_t corner_search_pos, uint64_t edge_search_pos, search_data &d
   data_set.domino_states = 0;
   data_set.path.resize(start + max_depth + 18);
 
-  if (domino_depth == 0)
+  if (domino_depth == 0 || domino_buffer == 0 || first_solution_only)
   {
-    go_depth_domino(0, max_depth, corner_search_pos, edge_search_pos, start, data_set);
+    go_depth_domino(0, max_depth, corner_search_pos, edge_search_pos, start, data_set, -1);
     return;
   }
 
@@ -346,7 +379,7 @@ void search(uint64_t corner_search_pos, uint64_t edge_search_pos, search_data &d
     uint64_t corner_copy = corner_search_pos, edge_copy = edge_search_pos;
     turn(move / 3, move % 3, &corner_copy, &edge_copy);
     workers[move] = thread(go_depth_domino, 1, max_depth, corner_copy, edge_copy,
-                           start, ref(workers_data[move]));
+                           start, ref(workers_data[move]), move);
   }
   for (int move = 0; move < 18; ++move)
     workers[move].join();
@@ -415,8 +448,6 @@ void turn(int move, int index, uint64_t *corner, uint64_t *edge)
     }
   }
 }
-
-
 
 void tables()
 {
