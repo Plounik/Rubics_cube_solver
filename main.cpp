@@ -4,18 +4,23 @@
 #include <intrin.h>
 #include <cstdint>
 #include <iostream>
+#include <exception>
 #include <string>
 #include <chrono>
 #include <vector>
 #include <random>
 #include <thread>
 #include <functional>
-#include "pruning_tables.h"
+#include "shared/pruning_tables.h"
+#include "phase_one/phase_one_pruner_table.h"
+#include "phase_one/phase_one_symetries.h"
+#include "phase_two/phase_two_pruner_table.h"
+#include "phase_two/phase_two_symetries.h"
 #include <atomic>
 
 using namespace std;
 
-int domino_buffer = -1; 
+int domino_buffer;
 
 uint64_t SOLVED_CORNER = 0b00111'00110'00101'00100'00011'00010'00001'00000;
 uint64_t SOLVED_EDGE = 0b01011'01010'01001'01000'00111'00110'00101'00100'00011'00010'00001'00000;
@@ -50,17 +55,13 @@ thread workers[18];
 search_data workers_data[18];
 
 void generate_scramble();
-int choose(int n, int k);
 int compact_corner(uint64_t pos);
 int compact_edge(uint64_t pos);
 int compact_mid(uint64_t pos);
-size_t get_index_one(uint64_t corner, uint64_t edge);
+int get_distance_one(uint64_t corner, uint64_t edge);
 int compact_corner_two(uint64_t pos);
 int compact_edge_two(uint64_t pos);
 int compact_mid_two(uint64_t pos);
-size_t get_index_edge_mid(int edge, int mid);
-size_t get_index_corner_mid(int corner, int mid);
-size_t get_index_corner_edge(int corner, int edge);
 int get_distance_two(uint64_t corner, uint64_t edge);
 int check_domino(uint64_t corner_pos, uint64_t edge_pos, int move_num, search_data &data_set);
 int check_position(uint64_t corner_pos, uint64_t edge_pos, int move_num, int remaining, search_data &data_set);
@@ -71,8 +72,25 @@ uint64_t turn_piece(uint64_t pos, int p0[2], int p1[2], int p2[2], int p3[2], ui
 void turn(int move, int index, uint64_t *corner, uint64_t *edge);
 void tables();
 
-int main()
+int main(int argc, char **argv)
 {
+  string command = argc == 2 ? argv[1] : "";
+  if (command == "--generate-phase-one" || command == "--generate-phase-two")
+  {
+    try
+    {
+      if (command == "--generate-phase-one")
+        generate_phase_one_pruner_table();
+      else
+        generate_phase_two_pruner_table();
+      return 0;
+    }
+    catch (const exception &error)
+    {
+      cerr << error.what() << '\n';
+      return 1;
+    }
+  }
   if (!load_phase_one_pruner_table() || !load_phase_two_pruner_tables())
     return 1;
   tables();
@@ -80,8 +98,11 @@ int main()
   int solved_count = 0;
   int repeat;
   int avg_move_count = 0;
+
   cout << "How many repetitions? ";
   cin >> repeat;
+  cout << "Thinking effort? ";
+  cin >> domino_buffer;
   auto start = chrono::steady_clock::now();
   for (int i = 0; i < repeat; ++i)
   {
@@ -118,18 +139,6 @@ void generate_scramble()
   }
 }
 
-int choose(int n, int k)
-{
-  if (k > n)
-    return 0;
-
-  int result = 1;
-  for (int i = 1; i <= k; ++i)
-    result = result * (n - i + 1) / i;
-
-  return result;
-}
-
 int compact_corner(uint64_t pos)
 {
   int index = 0;
@@ -153,17 +162,7 @@ int compact_mid(uint64_t pos)
   {
     array<int, 4096> indexes{};
     for (int pattern = 0; pattern < 4096; ++pattern)
-    {
-      int found = 0;
-      for (int k = 0; k < 12; ++k)
-      {
-        if (pattern & (1 << k))
-        {
-          ++found;
-          indexes[pattern] += choose(k, found);
-        }
-      }
-    }
+      indexes[pattern] = phase_one_symmetry::compact_mid(uint16_t(pattern));
     return indexes;
   }();
 
@@ -173,9 +172,9 @@ int compact_mid(uint64_t pos)
   return middle_indexes[pattern];
 }
 
-size_t get_index_one(uint64_t corner, uint64_t edge)
+int get_distance_one(uint64_t corner, uint64_t edge)
 {
-  return (size_t(compact_corner(corner)) * 2048 + compact_edge(edge)) * 495 + compact_mid(edge);
+  return phase_one_distance(phase_one_symmetry::get_index(compact_corner(corner), compact_edge(edge), compact_mid(edge)));
 }
 
 constexpr uint64_t piece_mask(uint64_t bits, int count)
@@ -218,34 +217,26 @@ int compact_mid_two(uint64_t pos)
   return permutation_index<4, 2>(_pext_u64(pos, piece_mask(3, 4) << 20));
 }
 
-size_t get_index_edge_mid(int edge, int mid)
-{
-  return size_t(edge) * 24 + mid;
-}
-
-size_t get_index_corner_mid(int corner, int mid)
-{
-  return size_t(corner) * 24 + mid;
-}
-
-size_t get_index_corner_edge(int corner, int edge)
-{
-  return size_t(corner) * 40320 + edge;
-}
-
 int get_distance_two(uint64_t corner, uint64_t edge)
 {
   int corner_index = compact_corner_two(corner);
   int edge_index = compact_edge_two(edge);
   int mid_index = compact_mid_two(edge);
-  return max({phase_two_edge_mid_distance(get_index_edge_mid(edge_index, mid_index)),
-              phase_two_corner_mid_distance(get_index_corner_mid(corner_index, mid_index)),
-              phase_two_corner_edge_distance(get_index_corner_edge(corner_index, edge_index))});
+  if (phase_two_tables_use_symmetry())
+  {
+    auto indexes = cube_symmetry::symmetry_phase_2_indices(corner_index, edge_index, mid_index);
+    return max({phase_two_edge_mid_distance(indexes[0]),
+                phase_two_corner_mid_distance(indexes[1]),
+                phase_two_corner_edge_distance(indexes[2])});
+  }
+  return max({phase_two_edge_mid_distance(size_t(edge_index) * 24 + mid_index),
+              phase_two_corner_mid_distance(size_t(corner_index) * 24 + mid_index),
+              phase_two_corner_edge_distance(size_t(corner_index) * 40320 + edge_index)});
 }
 
 int check_domino(uint64_t corner_pos, uint64_t edge_pos, int move_num, search_data &data_set)
 {
-  int distance = phase_one_distance(get_index_one(corner_pos, edge_pos));
+  int distance = get_distance_one(corner_pos, edge_pos);
   if (distance > data_set.best_path - (move_num - data_set.phase_start))
     return 0;
   if (distance == 0)
@@ -356,7 +347,7 @@ void search(uint64_t corner_search_pos, uint64_t edge_search_pos, search_data &d
   best_distance = -1;
   data_set.path = data_set.stored_path;
   int start = int(data_set.path.size());
-  int domino_depth = phase_one_distance(get_index_one(corner_search_pos, edge_search_pos));
+  int domino_depth = get_distance_one(corner_search_pos, edge_search_pos);
   bool first_solution_only = domino_buffer == -1;
   int max_depth = domino_depth + (first_solution_only ? 0 : domino_buffer);
   data_set.best_path = max_depth;

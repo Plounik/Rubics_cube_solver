@@ -1,23 +1,22 @@
 #include <iostream>
 #include <cstdint>
 #include "phase_one_pruner_table.h"
+#include "phase_one_symetries.h"
 #include <algorithm>
 #include <vector>
 #include <fstream>
 #include <filesystem>
+#include <process.h>
+#include <stdexcept>
+#include <string>
 
 using namespace std;
 
 namespace
 {
-    int compact_edge(uint16_t pos);
-    size_t get_index(int corner, int edge, int mid);
+    using namespace phase_one_symmetry;
 
-    vector<uint8_t> phase_one_pruner_table(1'108'546'560, 0xFF);
-
-    int solved_corner = 0;
-    int solved_edge = 0;
-    int solved_edge_pos = compact_edge(0b0'0'0'0'1'1'1'1'0'0'0'0);
+    vector<uint8_t> phase_one_pruner_table;
 
     int middle_layer_moves[495][18];
     int edge_moves[2048][18];
@@ -41,23 +40,17 @@ namespace
     void turn_edge(int move, int index, uint16_t *edge);
     void turn_mid(int move, int index, uint16_t *edge);
 
-    int choose(int n, int k);
-    int compact_corner(uint16_t pos);
-
     void edge_table()
     {
-        uint16_t mask = (0b1 << 11) - 1;
-
         for (uint16_t index = 0; index < 2048; ++index)
         {
-            uint16_t pos = index;
-            pos += (__popcnt16(pos) % 2 == 0) ? 0 : (0b1 << 11);
+            uint16_t pos = unpack_edge(index);
 
             for (int move = 0; move < 18; ++move)
             {
                 uint16_t pos_copy = pos;
                 turn_edge(move / 3, move % 3, &pos_copy);
-                edge_moves[index][move] = pos_copy & mask;
+                edge_moves[index][move] = compact_edge(pos_copy);
             }
         }
     }
@@ -73,14 +66,14 @@ namespace
                     for (int d = c + 1; d < 12; ++d)
                     {
                         uint16_t pos = (1 << a) | (1 << b) | (1 << c) | (1 << d);
-                        int index = compact_edge(pos);
+                        int index = compact_mid(pos);
 
                         for (int move = 0; move < 18; ++move)
                         {
                             uint16_t pos_copy = pos;
                             turn_mid(move / 3, move % 3, &pos_copy);
 
-                            middle_layer_moves[index][move] = compact_edge(pos_copy);
+                            middle_layer_moves[index][move] = compact_mid(pos_copy);
                         }
                     }
                 }
@@ -90,22 +83,9 @@ namespace
 
     void corner_table()
     {
-        int weights[7] = {1, 2, 1, 2, 2, 1, 2};
-
         for (int index = 0; index < 2187; ++index)
         {
-            int c_index = index;
-            uint16_t pos = 0;
-            int modulo = 0;
-
-            for (int i = 0; i < 7; ++i)
-            {
-                modulo += (c_index % 3) * weights[6 - i];
-                pos = (pos << 2) + (c_index % 3);
-                c_index /= 3;
-            }
-
-            pos |= ((3 - modulo % 3) % 3) << 14;
+            uint16_t pos = unpack_corner(index);
 
             for (int move = 0; move < 18; ++move)
             {
@@ -168,9 +148,9 @@ namespace
         }
     }
 
-    void look_for_depth(int depth)
+    size_t look_for_depth(int depth)
     {
-        constexpr size_t entry_count = size_t(2187) * 2048 * 495;
+        size_t found = 0;
 
         for (size_t index = 0; index < entry_count; ++index)
         {
@@ -181,9 +161,8 @@ namespace
 
             if (distance == depth)
             {
-                int corner = int(index / (2048 * 495));
-                int edge = int((index / 495) % 2048);
-                int mid = int(index % 495);
+                int corner, edge, mid;
+                decode_index(index, corner, edge, mid);
 
                 for (int move = 0; move < 18; ++move)
                 {
@@ -198,35 +177,37 @@ namespace
 
                     if (stored == 15)
                     {
+                        if (depth == 14)
+                            throw runtime_error("Phase-one distance does not fit in 4 bits");
                         phase_one_pruner_table[next_byte] =
                             uint8_t((phase_one_pruner_table[next_byte] & ~(15 << next_shift)) |
                                     ((depth + 1) << next_shift));
+                        ++found;
                     }
                 }
             }
         }
+        return found;
     }
 
-    void build_phase_one_pruner_table(int max_depth)
+    void build_phase_one_pruner_table()
     {
-        fill(phase_one_pruner_table.begin(), phase_one_pruner_table.end(), uint8_t{0xFF});
+        phase_one_pruner_table.assign(packed_size, uint8_t{0xFF});
 
-        size_t index = get_index(solved_corner, solved_edge, solved_edge_pos);
+        size_t index = get_index(0, 0, compact_mid(0b0000'1111'0000));
         size_t byte_index = index / 2;
         int shift = (index % 2) * 4;
 
         phase_one_pruner_table[byte_index] =
             uint8_t(phase_one_pruner_table[byte_index] & ~(15 << shift));
 
-        for (int depth = 0; depth < max_depth; ++depth)
+        for (int depth = 0; ; ++depth)
         {
-            look_for_depth(depth);
+            size_t found = look_for_depth(depth);
+            if (found == 0)
+                break;
+            cout << "Phase one depth " << depth + 1 << " has " << found << " positions" << endl;
         }
-    }
-
-    size_t get_index(int corner, int edge, int mid)
-    {
-        return (size_t(corner) * 2048 + edge) * 495 + mid;
     }
 
     uint16_t turn_piece(uint16_t pos, int p0[2], int p1[2], int p2[2], int p3[2], uint16_t mask,
@@ -291,72 +272,30 @@ namespace
         }
     }
 
-    int choose(int n, int k)
-    {
-        if (k > n)
-            return 0;
-
-        int result = 1;
-        for (int i = 1; i <= k; ++i)
-            result = result * (n - i + 1) / i;
-
-        return result;
-    }
-
-    int compact_corner(uint16_t pos)
-    {
-        int index = 0;
-        for (int i = 0; i < 7; ++i)
-        {
-            int orientation = (pos >> (i * 2)) & 3;
-            index = index * 3 + orientation;
-        }
-        return index;
-    }
-
-    int compact_edge(uint16_t pos)
-    {
-        int index = 0;
-        int found = 0;
-
-        for (int k = 0; k < 12; ++k)
-        {
-            if (pos & (1 << k))
-            {
-                ++found;
-                index += choose(k, found);
-            }
-        }
-
-        return index;
-    }
 }
 
 void generate_phase_one_pruner_table()
 {
     filesystem::create_directories("pruning_tables");
+    if (!phase_one_symmetry::initialize())
+        throw runtime_error("Could not initialize phase-one symmetry indexes");
     tables();
     edge_table();
     middle_layer_table();
     corner_table();
-    build_phase_one_pruner_table(12);
+    build_phase_one_pruner_table();
 
-    ofstream file("pruning_tables/phase_one_pruner_table.bin", ios::binary);
-    if (!file)
-    {
-        cout << "Could not create the file\n";
-        return;
-    }
-
+    const string temporary = string(pruner_filename) + "." + to_string(_getpid()) + ".tmp";
+    ofstream file(temporary, ios::binary);
     file.write(reinterpret_cast<const char *>(phase_one_pruner_table.data()),
                static_cast<streamsize>(phase_one_pruner_table.size()));
     file.close();
 
     if (!file)
     {
-        cout << "Writing failed\n";
-        return;
+        filesystem::remove(temporary);
+        throw runtime_error(string("Writing failed for ") + pruner_filename);
     }
-
-    cout << "Saved " << phase_one_pruner_table.size() << " bytes to pruning_tables/phase_one_pruner_table.bin\n";
+    filesystem::rename(temporary, pruner_filename);
+    cout << "Saved " << phase_one_pruner_table.size() << " bytes to " << pruner_filename << '\n';
 }

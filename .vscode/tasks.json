@@ -10,13 +10,22 @@
                 "/MD",
                 "/nologo",
                 "/Fe${workspaceFolder}\\main.exe",
+                "/Fo${workspaceFolder}\\build\\",
+                "/Fd${workspaceFolder}\\build\\vc140.pdb",
                 "${workspaceFolder}\\main.cpp",
-                "${workspaceFolder}\\pruning_tables.cpp",
+                "${workspaceFolder}\\shared\\pruning_tables.cpp",
+                "${workspaceFolder}\\phase_one\\phase_one_symetries.cpp",
+                "${workspaceFolder}\\phase_one\\phase_one_pruner_table.cpp",
+                "${workspaceFolder}\\phase_two\\phase_two_symetries.cpp",
+                "${workspaceFolder}\\phase_two\\phase_two_pruner_table.cpp",
                 "/std:c++17",
-                "/O2"
+                "/O2",
+                "/link",
+                "/PDB:${workspaceFolder}\\build\\main.pdb",
+                "/ILK:${workspaceFolder}\\build\\main.ilk"
             ],
             "options": {
-                "cwd": "${fileDirname}"
+                "cwd": "${workspaceFolder}"
             },
             "problemMatcher": [
                 "$msCompile"

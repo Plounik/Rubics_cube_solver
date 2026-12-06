@@ -1,10 +1,13 @@
 #include <iostream>
 #include <cstdint>
 #include "phase_two_pruner_table.h"
+#include "phase_two_symetries.h"
+#include "../shared/pruning_tables.h"
 #include <algorithm>
 #include <vector>
 #include <fstream>
 #include <filesystem>
+#include <stdexcept>
 
 using namespace std;
 
@@ -16,9 +19,9 @@ namespace
     uint64_t solved_edge = 0b111'110'101'100'000'000'000'000'011'010'001'000;
     uint64_t solved_mid = 0b000'000'000'000'011'010'001'000'000'000'000'000;
 
-    vector<uint8_t> edge_mid_tables(967'680, 0xFF);
-    vector<uint8_t> corner_mid_tables(967'680, 0xFF);
-    vector<uint8_t> corner_edge_tables(1'625'702'400, 0xFF);
+    vector<uint8_t> edge_mid_tables;
+    vector<uint8_t> corner_mid_tables;
+    vector<uint8_t> corner_edge_tables;
 
     int U[3][8][2];
     int F[3][8][2];
@@ -63,8 +66,6 @@ namespace
 
     void look_for_depth_edge_mid(int depth)
     {
-        auto get_index = [](uint64_t mid, uint64_t edge)
-        { return compact_edge(edge) * 24 + compact_mid(mid); };
         constexpr size_t entry_count = size_t(24 * 40'320);
         for (size_t index = 0; index < entry_count; ++index)
         {
@@ -83,7 +84,7 @@ namespace
                         uint64_t edge_copy = edge;
                         uint64_t mid_copy = mid;
                         turn_edge_mid(move / 3, move % 3, &edge_copy, &mid_copy);
-                        size_t next_index = get_index(mid_copy, edge_copy);
+                        size_t next_index = compact_edge(edge_copy) * 24 + compact_mid(mid_copy);
                         int stored = edge_mid_tables[next_index];
                         if (stored == 255)
                         {
@@ -99,9 +100,7 @@ namespace
     {
         uint64_t mid = solved_mid;
         uint64_t edge = solved_edge;
-        auto get_index = [mid, edge]()
-        { return compact_edge(edge) * 24 + compact_mid(mid); };
-        size_t index = get_index();
+        size_t index = compact_edge(edge) * 24 + compact_mid(mid);
         edge_mid_tables[index] = 0;
         for (int depth = 0; depth < max_depth; ++depth)
         {
@@ -111,8 +110,6 @@ namespace
 
     void look_for_depth_corner_mid(int depth)
     {
-        auto get_index = [](uint64_t mid, uint64_t corner)
-        {return compact_corner(corner) * 24 + compact_mid(mid);};
         constexpr size_t entry_count = size_t(24 * 40'320);
         for (size_t index = 0; index < entry_count; ++index)
         {
@@ -130,7 +127,7 @@ namespace
                         uint64_t corner_copy = corner;
                         uint64_t mid_copy = mid;
                         turn_corner_mid(move / 3, move % 3, &corner_copy, &mid_copy);
-                        size_t next_index = get_index(mid_copy, corner_copy);
+                        size_t next_index = compact_corner(corner_copy) * 24 + compact_mid(mid_copy);
                         int stored = corner_mid_tables[next_index];
                         if (stored == 255)
                         {
@@ -156,8 +153,6 @@ namespace
 
     void look_for_depth_corner_edge(int depth)
     {
-        auto get_index = [](uint64_t edge, uint64_t corner)
-        {return size_t(compact_corner(corner)) * 40'320 + compact_edge(edge);};
         constexpr size_t entry_count = size_t(40'320 * 40'320);
         for (size_t index = 0; index < entry_count; ++index)
         {
@@ -176,7 +171,7 @@ namespace
                         uint64_t corner_copy = corner;
                         uint64_t edge_copy = edge;
                         turn_corner_edge(move / 3, move % 3, &corner_copy, &edge_copy);
-                        size_t next_index = get_index(edge_copy, corner_copy);
+                        size_t next_index = size_t(compact_corner(corner_copy)) * 40'320 + compact_edge(edge_copy);
                         int stored = corner_edge_tables[next_index];
                         if (stored == 255)
                         {
@@ -325,11 +320,56 @@ namespace
         }
         return index;
     }
+
+    vector<uint8_t> compact_for_storage(const vector<uint8_t> &table, int pair)
+    {
+        vector<uint8_t> reduced(cube_symmetry::phase_two_table_sizes[pair], 255);
+        const int width = pair == 2 ? 40'320 : 24;
+        for (int first = 0; first < 40'320; ++first)
+        {
+            for (int second = 0; second < width; ++second)
+            {
+                int corner = pair == 0 ? 0 : first;
+                int edge = pair == 0 ? first : (pair == 2 ? second : 0);
+                int middle = pair == 2 ? 0 : second;
+                size_t index = cube_symmetry::symmetry_phase_2_indices(corner, edge, middle)[pair];
+                uint8_t distance = table[size_t(first) * width + second];
+                uint8_t &entry = reduced.at(index);
+                if (distance == 255 || (entry != 255 && entry != distance))
+                    throw runtime_error("Incomplete or inconsistent phase-two distances");
+                entry = distance;
+            }
+        }
+        if (find(reduced.begin(), reduced.end(), uint8_t{255}) != reduced.end())
+            throw runtime_error("A symmetry-reduced phase-two entry was not filled");
+        return reduced;
+    }
+
+    vector<uint8_t> pack_distances(const vector<uint8_t> &table)
+    {
+        vector<uint8_t> packed(phase_two_packed_size(table.size()), 0);
+        for (size_t index = 0; index < table.size(); ++index)
+        {
+            if (table[index] > 31)
+                throw runtime_error("Phase-two distance does not fit in 5 bits");
+            size_t bit = index * 5;
+            size_t byte = bit / 8;
+            unsigned value = unsigned(table[index]) << (bit % 8);
+            packed[byte] |= uint8_t(value);
+            packed[byte + 1] |= uint8_t(value >> 8);
+        }
+        return packed;
+    }
 }
 
 void generate_phase_two_pruner_table()
 {
     filesystem::create_directories("pruning_tables");
+    cube_symmetry::initialize();
+    // The full working tables are only needed while generating distances.
+    edge_mid_tables.assign(967'680, 0xFF);
+    corner_mid_tables.assign(967'680, 0xFF);
+    corner_edge_tables.assign(1'625'702'400, 0xFF);
     tables();
     edge_mid_table(12);
     corner_mid_table(14);
@@ -337,29 +377,20 @@ void generate_phase_two_pruner_table()
 
     auto save = [](const char *filename, const vector<uint8_t> &table)
     {
-        ofstream file(filename, ios::binary);
-        if (!file)
-        {
-            cout << "Could not create " << filename << '\n';
-            return false;
-        }
+        filesystem::path temporary = string(filename) + ".tmp";
+        ofstream file(temporary, ios::binary);
 
         file.write(reinterpret_cast<const char *>(table.data()),
                    static_cast<streamsize>(table.size()));
         file.close();
         if (!file)
-        {
-            cout << "Writing " << filename << " failed\n";
-            return false;
-        }
+            throw runtime_error(string("Writing failed for ") + filename);
 
+        filesystem::rename(temporary, filename);
         cout << "Saved " << table.size() << " bytes to " << filename << '\n';
-        return true;
     };
 
-    if (!save("pruning_tables/phase_two_edge_mid.bin", edge_mid_tables))
-        return;
-    if (!save("pruning_tables/phase_two_corner_mid.bin", corner_mid_tables))
-        return;
-    save("pruning_tables/phase_two_corner_edge.bin", corner_edge_tables);
+    save("pruning_tables/phase_two_edge_mid_sym5.bin", pack_distances(compact_for_storage(edge_mid_tables, 0)));
+    save("pruning_tables/phase_two_corner_mid_sym5.bin", pack_distances(compact_for_storage(corner_mid_tables, 1)));
+    save("pruning_tables/phase_two_corner_edge_sym5.bin", pack_distances(compact_for_storage(corner_edge_tables, 2)));
 }
