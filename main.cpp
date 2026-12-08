@@ -20,8 +20,6 @@
 
 using namespace std;
 
-int domino_buffer;
-
 uint64_t SOLVED_CORNER = 0b00111'00110'00101'00100'00011'00010'00001'00000;
 uint64_t SOLVED_EDGE = 0b01011'01010'01001'01000'00111'00110'00101'00100'00011'00010'00001'00000;
 
@@ -46,9 +44,9 @@ int D[3][8][2];
 int B[3][8][2];
 int L[3][8][2];
 
-
 atomic<int> best_distance{-1};
 int (*face1[6])[8][2] = {U, F, R, D, B, L};
+int domino_buffer = -1;
 uint64_t masks[6][2];
 uint64_t c_masks[6][2];
 thread workers[18];
@@ -71,9 +69,12 @@ void search(uint64_t corner_search_pos, uint64_t edge_search_pos, search_data &d
 uint64_t turn_piece(uint64_t pos, int p0[2], int p1[2], int p2[2], int p3[2], uint64_t mask);
 void turn(int move, int index, uint64_t *corner, uint64_t *edge);
 void tables();
+void print_benchmark_result(vector<double> times_array, double avg_time, vector<double> move_count_array, double avg_move_count, int repeat, int domino_buffer, int solved_count);
+void get_scramble();
 
 int main(int argc, char **argv)
 {
+
   string command = argc == 2 ? argv[1] : "";
   if (command == "--generate-phase-one" || command == "--generate-phase-two")
   {
@@ -94,35 +95,51 @@ int main(int argc, char **argv)
   if (!load_phase_one_pruner_table() || !load_phase_two_pruner_tables())
     return 1;
   tables();
-  compact_mid(SOLVED_EDGE); 
+  compact_mid(SOLVED_EDGE);
   int solved_count = 0;
   int repeat;
   int avg_move_count = 0;
-
+  int domino_buffer_answer;
+  cout << "Thinking effort? ";
+  cin >> domino_buffer_answer;
   cout << "How many repetitions? ";
   cin >> repeat;
-  cout << "Thinking effort? ";
-  cin >> domino_buffer;
-  auto start = chrono::steady_clock::now();
-  for (int i = 0; i < repeat; ++i)
+  for (int i = 0; i < 1000; ++i)
   {
     search_data data;
     generate_scramble();
     search(corner_position, edge_position, data);
+  }
+  domino_buffer = domino_buffer_answer;
+  vector<double> times_array;
+  vector<double> move_count_array;
+
+  double avg_time = 0;
+
+  for (int i = 0; i < repeat; ++i)
+  {
+    search_data data;
+    generate_scramble();
+    auto start = chrono::steady_clock::now();
+    search(corner_position, edge_position, data);
+    chrono::duration<double> elapsed = chrono::steady_clock::now() - start;
+
     if (data.solved)
     {
       ++solved_count;
       avg_move_count += data.stored_path.size();
+      move_count_array.push_back(data.stored_path.size());
     }
-    if ((i + 1) % 100 == 0){
+    if ((i + 1) % 100 == 0)
+    {
       cout << "Finished " << i + 1 << "/" << repeat << ", solved " << solved_count << endl;
     }
-    
+    times_array.push_back(elapsed.count());
+    avg_time += elapsed.count();
   }
-  chrono::duration<double> elapsed = chrono::steady_clock::now() - start;
-  cout << "Avarage solve time: " << double(elapsed.count() * 1000 / repeat) << " ms\n";
-  if (solved_count != 0)
-    cout << "Average move count: " << double(avg_move_count) / solved_count << "\n";
+  avg_time /= repeat;
+
+  print_benchmark_result(times_array, avg_time, move_count_array, avg_move_count, repeat, domino_buffer, solved_count);
   return 0;
 }
 
@@ -132,9 +149,15 @@ void generate_scramble()
   edge_position = SOLVED_EDGE;
   mt19937 generator(random_device{}());
   uniform_int_distribution<int> range(0, 17);
+  int last_move = -1;
+  int move = -1;
   for (int i = 0; i < 40; ++i)
   {
-    int move = range(generator);
+    while (last_move / 3 == move / 3)
+    {
+      move = range(generator);
+    }
+    last_move = move;
     turn(move / 3, move % 3, &corner_position, &edge_position);
   }
 }
@@ -488,4 +511,77 @@ void tables()
     masks[i][0] = mask_c;
     masks[i][1] = mask_e;
   }
+}
+
+void print_benchmark_result(vector<double> times_array, double avg_time, vector<double> move_count_array, double avg_move_count, int repeat, int domino_buffer, int solved_count)
+{
+  int multiply = 1'000'000;
+  string time_unit = "us";
+
+  if (domino_buffer > 0)
+  {
+    multiply = 1000;
+    time_unit = "ms";
+  }
+  sort(move_count_array.begin(), move_count_array.end());
+  sort(times_array.begin(), times_array.end());
+
+  // double fastest = *std::min_element(times_array.begin(), times_array.end());
+  // double slowest = *std::max_element(times_array.begin(), times_array.end());
+  // int fastest_rounded = int(ceil(fastest * multiply));
+  // int slowest_rounded = int(ceil(slowest * multiply));
+  // int x = fastest_rounded - 1;
+  // int vector_size = fastest_rounded - slowest_rounded + 1;
+  // cout << fastest_rounded << "\n";
+
+  // vector<array<int, 2>> time_distribution;
+
+  // for (int i = 0; i < repeat; ++i)
+  // {
+  //   int time = int(ceil(times_array[i] * multiply));
+  //   while (x != time)
+  //   {
+
+  //     x = x + 1;
+  //     time_distribution.push_back({x, 0});
+  //     cout << x << " this " << time << "      " << time_distribution[x - fastest_rounded - 1][1] << "\n";
+  //   }
+  //   time_distribution[x - fastest_rounded][1] = time_distribution[x - fastest_rounded][1] + 1;
+  // }
+
+  int min = *std::min_element(move_count_array.begin(), move_count_array.end());
+  int max = *std::max_element(move_count_array.begin(), move_count_array.end());
+
+  int x = min - 1;
+  int move_distribution_size = max - min + 1;
+
+  vector<array<int, 2>> move_distribution;
+
+  for (int i = 0; i < repeat; ++i)
+  {
+    int move_count = move_count_array[i];
+    while (x != move_count)
+    {
+
+      x += 1;
+      move_distribution.push_back({x, 0});
+    }
+    move_distribution[x - min][1] = move_distribution[x - min][1] + 1;
+  }
+  cout << "\033[1m" << "\n\nMove distribution:\n\n"
+       << "\033[0m\n";
+  for (int i = 0; i < move_distribution_size; ++i)
+  {
+    cout << move_distribution[i][0] << " ";
+    for (int block = 0; block < ceil(move_distribution[i][1] * 100.0 / repeat); ++block)
+      cout << "█";
+    cout << "\n\n";
+  }
+
+  if (solved_count != 0)
+    cout << "Average move count: " << double(avg_move_count) / solved_count << "\n";
+  cout << "Median move count: " << move_count_array[repeat / 2] << "\n\n\n";
+
+  cout << "Average solve time: " << (avg_time * multiply) << " " << time_unit << "\n";
+  cout << "Median solve time: " << (times_array[repeat / 2] * multiply) << " " << time_unit << "\n";
 }

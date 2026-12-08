@@ -18,6 +18,7 @@
                 "${workspaceFolder}\\phase_one\\phase_one_pruner_table.cpp",
                 "${workspaceFolder}\\phase_two\\phase_two_symetries.cpp",
                 "${workspaceFolder}\\phase_two\\phase_two_pruner_table.cpp",
+                "/utf-8",
                 "/std:c++17",
                 "/O2",
                 "/link",
