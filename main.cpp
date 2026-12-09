@@ -4,7 +4,6 @@
 #include <intrin.h>
 #include <cstdint>
 #include <iostream>
-#include <exception>
 #include <string>
 #include <chrono>
 #include <vector>
@@ -12,9 +11,7 @@
 #include <thread>
 #include <functional>
 #include "shared/pruning_tables.h"
-#include "phase_one/phase_one_pruner_table.h"
 #include "phase_one/phase_one_symetries.h"
-#include "phase_two/phase_two_pruner_table.h"
 #include "phase_two/phase_two_symetries.h"
 #include <atomic>
 
@@ -72,27 +69,9 @@ uint64_t turn_piece(uint64_t pos, int p0[2], int p1[2], int p2[2], int p3[2], ui
 void turn(int move, int index, uint64_t *corner, uint64_t *edge);
 void tables();
 
-int main(int argc, char **argv)
+int main()
 {
-  string command = argc == 2 ? argv[1] : "";
-  if (command == "--generate-phase-one" || command == "--generate-phase-two")
-  {
-    try
-    {
-      if (command == "--generate-phase-one")
-        generate_phase_one_pruner_table();
-      else
-        generate_phase_two_pruner_table();
-      return 0;
-    }
-    catch (const exception &error)
-    {
-      cerr << error.what() << '\n';
-      return 1;
-    }
-  }
-  if (!load_phase_one_pruner_table() || !load_phase_two_pruner_tables())
-    return 1;
+  if (!load_pruning_tables()) return 1;
   tables();
   compact_mid(SOLVED_EDGE); 
   int solved_count = 0;
@@ -222,16 +201,10 @@ int get_distance_two(uint64_t corner, uint64_t edge)
   int corner_index = compact_corner_two(corner);
   int edge_index = compact_edge_two(edge);
   int mid_index = compact_mid_two(edge);
-  if (phase_two_tables_use_symmetry())
-  {
-    auto indexes = cube_symmetry::symmetry_phase_2_indices(corner_index, edge_index, mid_index);
-    return max({phase_two_edge_mid_distance(indexes[0]),
-                phase_two_corner_mid_distance(indexes[1]),
-                phase_two_corner_edge_distance(indexes[2])});
-  }
-  return max({phase_two_edge_mid_distance(size_t(edge_index) * 24 + mid_index),
-              phase_two_corner_mid_distance(size_t(corner_index) * 24 + mid_index),
-              phase_two_corner_edge_distance(size_t(corner_index) * 40320 + edge_index)});
+  auto indexes = cube_symmetry::symmetry_phase_2_indices(corner_index, edge_index, mid_index);
+  return max({phase_two_edge_mid_distance(indexes[0]),
+              phase_two_corner_mid_distance(indexes[1]),
+              phase_two_corner_edge_distance(indexes[2])});
 }
 
 int check_domino(uint64_t corner_pos, uint64_t edge_pos, int move_num, search_data &data_set)

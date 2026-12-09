@@ -24,7 +24,7 @@ namespace phase_one_symmetry
             return result;
         }
 
-        bool transform_corner(uint16_t &corner, int symmetry)
+        void transform_corner(uint16_t &corner, int symmetry)
         {
             bool swap_axes = face_symmetry[symmetry][1] == 2 ||
                              face_symmetry[symmetry][1] == 5;
@@ -41,10 +41,9 @@ namespace phase_one_symmetry
             }
 
             corner = transformed;
-            return true;
         }
 
-        bool transform_edge_middle(uint16_t &edge, uint16_t &mid, int symmetry)
+        void transform_edge_middle(uint16_t &edge, uint16_t &mid, int symmetry)
         {
             bool swap_axes = face_symmetry[symmetry][1] == 2 ||
                              face_symmetry[symmetry][1] == 5;
@@ -72,7 +71,6 @@ namespace phase_one_symmetry
 
             edge = transformed_edge;
             mid = transformed_mid;
-            return true;
         }
     }
 
@@ -137,7 +135,7 @@ namespace phase_one_symmetry
         return index;
     }
 
-    static bool build_index_tables()
+    static void build_index_tables()
     {
         for (int corner = 0; corner < corner_count; ++corner)
         {
@@ -145,8 +143,7 @@ namespace phase_one_symmetry
             for (int symmetry = 0; symmetry < symmetry_count; ++symmetry)
             {
                 uint16_t transformed = position;
-                if (!transform_corner(transformed, symmetry))
-                    return false;
+                transform_corner(transformed, symmetry);
                 corner_orientation_symmetry[corner][symmetry] = uint16_t(compact_corner(transformed));
             }
         }
@@ -162,8 +159,7 @@ namespace phase_one_symmetry
             {
                 uint16_t edge_copy = edge;
                 uint16_t mid_copy = mid;
-                if (!transform_edge_middle(edge_copy, mid_copy, symmetry))
-                    return false;
+                transform_edge_middle(edge_copy, mid_copy, symmetry);
                 int transformed = get_edge_middle_index(compact_edge(edge_copy), compact_mid(mid_copy));
                 if (transformed < representative)
                 {
@@ -175,8 +171,6 @@ namespace phase_one_symmetry
             }
             if (representative == index)
             {
-                if (next_class == class_count)
-                    return false;
                 edge_middle_class_id[index] = uint16_t(next_class);
                 edge_middle_representative[next_class++] = index;
             }
@@ -185,24 +179,25 @@ namespace phase_one_symmetry
 
             edge_middle_symmetries[index] = best_symmetries;
         }
-        return next_class == class_count;
     }
 
-    bool initialize()
+    void initialize()
     {
         static const bool ready = []
         {
             constexpr const char *filename = "pruning_tables/phase_one_symmetry_v1.bin";
-            if (symmetry_cache::load(filename, edge_middle_class_id, edge_middle_symmetries,
-                                     edge_middle_representative, corner_orientation_symmetry))
-                return true;
-            if (!build_index_tables())
-                return false;
-            symmetry_cache::save(filename, edge_middle_class_id, edge_middle_symmetries,
+            symmetry_cache::load(filename, edge_middle_class_id, edge_middle_symmetries,
                                  edge_middle_representative, corner_orientation_symmetry);
             return true;
         }();
-        return ready;
+        (void)ready;
+    }
+
+    void generate()
+    {
+        build_index_tables();
+        symmetry_cache::save("pruning_tables/phase_one_symmetry_v1.bin", edge_middle_class_id,
+                             edge_middle_symmetries, edge_middle_representative, corner_orientation_symmetry);
     }
 
     size_t get_index(int corner, int edge, int mid)
