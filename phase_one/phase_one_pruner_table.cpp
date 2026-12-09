@@ -177,8 +177,6 @@ namespace
 
                     if (stored == 15)
                     {
-                        if (depth == 14)
-                            throw runtime_error("Phase-one distance does not fit in 4 bits");
                         phase_one_pruner_table[next_byte] =
                             uint8_t((phase_one_pruner_table[next_byte] & ~(15 << next_shift)) |
                                     ((depth + 1) << next_shift));
@@ -277,25 +275,17 @@ namespace
 void generate_phase_one_pruner_table()
 {
     filesystem::create_directories("pruning_tables");
-    if (!phase_one_symmetry::initialize())
-        throw runtime_error("Could not initialize phase-one symmetry indexes");
+    phase_one_symmetry::generate();
     tables();
     edge_table();
     middle_layer_table();
     corner_table();
     build_phase_one_pruner_table();
 
-    const string temporary = string(pruner_filename) + "." + to_string(_getpid()) + ".tmp";
-    ofstream file(temporary, ios::binary);
+    ofstream file(pruner_filename, ios::binary);
     file.write(reinterpret_cast<const char *>(phase_one_pruner_table.data()),
                static_cast<streamsize>(phase_one_pruner_table.size()));
     file.close();
 
-    if (!file)
-    {
-        filesystem::remove(temporary);
-        throw runtime_error(string("Writing failed for ") + pruner_filename);
-    }
-    filesystem::rename(temporary, pruner_filename);
     cout << "Saved " << phase_one_pruner_table.size() << " bytes to " << pruner_filename << '\n';
 }

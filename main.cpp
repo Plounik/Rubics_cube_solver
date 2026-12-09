@@ -4,7 +4,6 @@
 #include <intrin.h>
 #include <cstdint>
 #include <iostream>
-#include <exception>
 #include <string>
 #include <chrono>
 #include <vector>
@@ -12,9 +11,7 @@
 #include <thread>
 #include <functional>
 #include "shared/pruning_tables.h"
-#include "phase_one/phase_one_pruner_table.h"
 #include "phase_one/phase_one_symetries.h"
-#include "phase_two/phase_two_pruner_table.h"
 #include "phase_two/phase_two_symetries.h"
 #include <atomic>
 
@@ -46,7 +43,6 @@ int D[3][8][2];
 int B[3][8][2];
 int L[3][8][2];
 
-
 atomic<int> best_distance{-1};
 int (*face1[6])[8][2] = {U, F, R, D, B, L};
 uint64_t masks[6][2];
@@ -54,7 +50,6 @@ uint64_t c_masks[6][2];
 thread workers[18];
 search_data workers_data[18];
 
-void generate_scramble();
 int compact_corner(uint64_t pos);
 int compact_edge(uint64_t pos);
 int compact_mid(uint64_t pos);
@@ -71,72 +66,115 @@ void search(uint64_t corner_search_pos, uint64_t edge_search_pos, search_data &d
 uint64_t turn_piece(uint64_t pos, int p0[2], int p1[2], int p2[2], int p3[2], uint64_t mask);
 void turn(int move, int index, uint64_t *corner, uint64_t *edge);
 void tables();
+void convert_cube(string state);
+vector<string> convert_moves(vector<int> path);
 
-int main(int argc, char **argv)
+int main()
 {
-  string command = argc == 2 ? argv[1] : "";
-  if (command == "--generate-phase-one" || command == "--generate-phase-two")
-  {
-    try
-    {
-      if (command == "--generate-phase-one")
-        generate_phase_one_pruner_table();
-      else
-        generate_phase_two_pruner_table();
-      return 0;
-    }
-    catch (const exception &error)
-    {
-      cerr << error.what() << '\n';
-      return 1;
-    }
-  }
-  if (!load_phase_one_pruner_table() || !load_phase_two_pruner_tables())
+  if (!load_pruning_tables())
     return 1;
   tables();
-  compact_mid(SOLVED_EDGE); 
-  int solved_count = 0;
-  int repeat;
-  int avg_move_count = 0;
-
-  cout << "How many repetitions? ";
-  cin >> repeat;
-  cout << "Thinking effort? ";
-  cin >> domino_buffer;
-  auto start = chrono::steady_clock::now();
-  for (int i = 0; i < repeat; ++i)
-  {
-    search_data data;
-    generate_scramble();
-    search(corner_position, edge_position, data);
-    if (data.solved)
-    {
-      ++solved_count;
-      avg_move_count += data.stored_path.size();
-    }
-    if ((i + 1) % 100 == 0){
-      cout << "Finished " << i + 1 << "/" << repeat << ", solved " << solved_count << endl;
-    }
-    
-  }
-  chrono::duration<double> elapsed = chrono::steady_clock::now() - start;
-  cout << "Avarage solve time: " << double(elapsed.count() * 1000 / repeat) << " ms\n";
-  if (solved_count != 0)
-    cout << "Average move count: " << double(avg_move_count) / solved_count << "\n";
+  compact_mid(SOLVED_EDGE);
+  string state;
+  cin >> state;
+  convert_cube(state);
+  search_data data;
+  search(corner_position, edge_position, data);
+  vector<string> moves = convert_moves(data.stored_path);
   return 0;
 }
 
-void generate_scramble()
+vector<string> convert_moves(vector<int> path)
 {
-  corner_position = SOLVED_CORNER;
-  edge_position = SOLVED_EDGE;
-  mt19937 generator(random_device{}());
-  uniform_int_distribution<int> range(0, 17);
-  for (int i = 0; i < 40; ++i)
+  string faces[6] = {"U", "F", "R", "D", "B", "L"};
+  string indexies[3] = {"'", "", "2"};
+
+  vector<string> moves;
+  for (int move : path)
   {
-    int move = range(generator);
-    turn(move / 3, move % 3, &corner_position, &edge_position);
+    int face = move / 3;
+    int index = move % 3;
+    moves.push_back(faces[face] + indexies[index]);
   }
+  return moves;
+}
+
+void convert_cube(string state)
+{
+
+  const int edge_map[12][2] = {
+      {7, 19}, {3, 37}, {1, 46}, {5, 10}, // UF UL UB UR
+      {12, 23},
+      {41, 21},
+      {39, 50},
+      {14, 48}, // RF LF LB RB
+      {28, 25},
+      {30, 43},
+      {34, 52},
+      {32, 16}}; // DF DL DB DR
+  const int edge_piece[6][6] = {
+      // U   R   F   D   L   B
+      {-1, 3, 0, -1, 1, 2},   // U
+      {3, -1, 4, 11, -1, 7},  // R
+      {0, 4, -1, 8, 5, -1},   // F
+      {-1, 11, 8, -1, 9, 10}, // D
+      {1, -1, 5, 9, -1, 6},   // L
+      {2, 7, -1, 10, 6, -1}}; // B
+  const int corner_map[8][3] = {
+      {8, 20, 9}, {6, 18, 38}, {0, 47, 36}, {2, 45, 11}, // UFR UFL UBL UBR
+      {29, 26, 15},
+      {27, 24, 44},
+      {33, 53, 42},
+      {35, 51, 17}}; // DFR DFL DBL DBR
+  const string faces = "URFDLB";
+
+  uint64_t edges = 0;
+  uint64_t corners = 0;
+  for (int edge = 0; edge < 12; ++edge)
+  {
+    auto [p0, p1] = edge_map[edge];
+    char v0 = state[p0];
+    char v1 = state[p1];
+
+    int piece = edge_piece[faces.find(v0)][faces.find(v1)];
+    bool flipped = v1 == faces[edge_map[piece][0] / 9];
+
+    bool middle_piece = piece >= 4 && piece < 8;
+    bool middle_slot = edge >= 4 && edge < 8;
+    flipped ^= middle_piece != middle_slot;
+    edges |= uint64_t(piece | (flipped << 4)) << (edge * 5);
+  }
+
+  for (int corner = 0; corner < 8; ++corner)
+  {
+    auto [p0, p1, p2] = corner_map[corner];
+    char stickers[3] = {state[p0], state[p1], state[p2]};
+    int piece = 0;
+    int orientation = 0;
+    for (; piece < 8; ++piece)
+    {
+      int matches = 0;
+      for (int i = 0; i < 3; ++i)
+      {
+        char home = faces[corner_map[piece][i] / 9];
+        for (int j = 0; j < 3; ++j)
+        {
+          if (stickers[j] == home)
+          {
+            ++matches;
+            if (i == 0)
+              orientation = j;
+          }
+        }
+      }
+      if (matches == 3)
+        break;
+    }
+    corners |= uint64_t(piece | (orientation << 3)) << (corner * 5);
+  }
+
+  edge_position = edges;
+  corner_position = corners;
 }
 
 int compact_corner(uint64_t pos)
@@ -222,16 +260,10 @@ int get_distance_two(uint64_t corner, uint64_t edge)
   int corner_index = compact_corner_two(corner);
   int edge_index = compact_edge_two(edge);
   int mid_index = compact_mid_two(edge);
-  if (phase_two_tables_use_symmetry())
-  {
-    auto indexes = cube_symmetry::symmetry_phase_2_indices(corner_index, edge_index, mid_index);
-    return max({phase_two_edge_mid_distance(indexes[0]),
-                phase_two_corner_mid_distance(indexes[1]),
-                phase_two_corner_edge_distance(indexes[2])});
-  }
-  return max({phase_two_edge_mid_distance(size_t(edge_index) * 24 + mid_index),
-              phase_two_corner_mid_distance(size_t(corner_index) * 24 + mid_index),
-              phase_two_corner_edge_distance(size_t(corner_index) * 40320 + edge_index)});
+  auto indexes = cube_symmetry::symmetry_phase_2_indices(corner_index, edge_index, mid_index);
+  return max({phase_two_edge_mid_distance(indexes[0]),
+              phase_two_corner_mid_distance(indexes[1]),
+              phase_two_corner_edge_distance(indexes[2])});
 }
 
 int check_domino(uint64_t corner_pos, uint64_t edge_pos, int move_num, search_data &data_set)

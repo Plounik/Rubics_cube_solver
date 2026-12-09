@@ -33,7 +33,8 @@ namespace phase_one_symmetry
         return edge * middle_count + mid;
     }
 
-    bool initialize();
+    void initialize();
+    void generate();
     // Call initialize() before looking up or decoding a pruning index.
     std::size_t get_index(int corner, int edge, int mid);
     void decode_index(std::size_t index, int &corner, int &edge, int &mid);
