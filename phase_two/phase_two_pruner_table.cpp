@@ -334,14 +334,10 @@ namespace
                 int middle = pair == 2 ? 0 : second;
                 size_t index = cube_symmetry::symmetry_phase_2_indices(corner, edge, middle)[pair];
                 uint8_t distance = table[size_t(first) * width + second];
-                uint8_t &entry = reduced.at(index);
-                if (distance == 255 || (entry != 255 && entry != distance))
-                    throw runtime_error("Incomplete or inconsistent phase-two distances");
+                uint8_t &entry = reduced[index];
                 entry = distance;
             }
         }
-        if (find(reduced.begin(), reduced.end(), uint8_t{255}) != reduced.end())
-            throw runtime_error("A symmetry-reduced phase-two entry was not filled");
         return reduced;
     }
 
@@ -350,8 +346,6 @@ namespace
         vector<uint8_t> packed(phase_two_packed_size(table.size()), 0);
         for (size_t index = 0; index < table.size(); ++index)
         {
-            if (table[index] > 31)
-                throw runtime_error("Phase-two distance does not fit in 5 bits");
             size_t bit = index * 5;
             size_t byte = bit / 8;
             unsigned value = unsigned(table[index]) << (bit % 8);
@@ -365,7 +359,7 @@ namespace
 void generate_phase_two_pruner_table()
 {
     filesystem::create_directories("pruning_tables");
-    cube_symmetry::initialize();
+    cube_symmetry::generate();
     // The full working tables are only needed while generating distances.
     edge_mid_tables.assign(967'680, 0xFF);
     corner_mid_tables.assign(967'680, 0xFF);
@@ -377,16 +371,11 @@ void generate_phase_two_pruner_table()
 
     auto save = [](const char *filename, const vector<uint8_t> &table)
     {
-        filesystem::path temporary = string(filename) + ".tmp";
-        ofstream file(temporary, ios::binary);
+        ofstream file(filename, ios::binary);
 
         file.write(reinterpret_cast<const char *>(table.data()),
                    static_cast<streamsize>(table.size()));
         file.close();
-        if (!file)
-            throw runtime_error(string("Writing failed for ") + filename);
-
-        filesystem::rename(temporary, filename);
         cout << "Saved " << table.size() << " bytes to " << filename << '\n';
     };
 

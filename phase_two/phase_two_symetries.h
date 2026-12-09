@@ -33,7 +33,7 @@ namespace cube_symmetry
     uint64_t expand_edge(uint64_t pos);
     uint64_t compact_edge(uint64_t pos);
 
-    // Returns the transformed corner index, or -1 for an invalid symmetry.
+    // Returns the transformed corner index.
     int get_index_from_corner(uint64_t corner, int symmetry);
     int get_index_from_edge(uint64_t edge, int symmetry);
     // Returns the transformed middle-slice index from a phase-two edge position.
@@ -47,11 +47,11 @@ namespace cube_symmetry
     constexpr std::array<std::size_t, 3> phase_two_table_sizes = {
         2768 * 24, 2768 * 24, 2768 * 40320};
     void initialize();
+    void generate();
 
     // Positions use the same five-bit slots as main.cpp.
-    // Pass nullptr to skip corners or edges. Returns false if both are nullptr,
-    // the pointers are the same, or the symmetry index is invalid.
-    bool transform(uint64_t *corner, uint64_t *edge, int symmetry);
+    // Pass nullptr to skip corners or edges.
+    void transform(uint64_t *corner, uint64_t *edge, int symmetry);
 
     bool build_symmetry_maps();
     bool add_symmetry_class(int coordinate, const int transformed[symmetry_count],

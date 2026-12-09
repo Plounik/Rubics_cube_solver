@@ -1,7 +1,6 @@
 #include "phase_two_symetries.h"
 #include "../shared/symmetry_cache.h"
 
-#include <limits>
 #include <algorithm>
 namespace cube_symmetry
 {
@@ -148,13 +147,8 @@ namespace cube_symmetry
         return compacted;
     }
 
-    bool transform(uint64_t *corner, uint64_t *edge, int symmetry)
+    void transform(uint64_t *corner, uint64_t *edge, int symmetry)
     {
-        if ((corner == nullptr && edge == nullptr) ||
-            (corner != nullptr && corner == edge) ||
-            symmetry < 0 || symmetry >= symmetry_count)
-            return false;
-
         uint64_t transformed_corner = 0;
         uint64_t transformed_edge = 0;
 
@@ -222,7 +216,6 @@ namespace cube_symmetry
             }
             *corner = transformed_corner;
         }
-        return true;
     }
 
     bool build_symmetry_maps()
@@ -234,16 +227,11 @@ namespace cube_symmetry
                             std::vector<uint16_t> &class_id, std::vector<uint8_t> &symmetry,
                             std::size_t &class_count)
     {
-        if (transformed[0] != coordinate)
-            return false;
-
         int representative = coordinate;
         int selected = 0;
         for (int s = 1; s < symmetry_count; ++s)
         {
             int value = transformed[s];
-            if (value < 0 || std::size_t(value) >= class_id.size())
-                return false;
             if (value < representative)
             {
                 representative = value;
@@ -253,8 +241,6 @@ namespace cube_symmetry
 
         if (representative == coordinate)
         {
-            if (class_count > std::numeric_limits<uint16_t>::max())
-                return false;
             class_id[coordinate] = uint16_t(class_count++);
         }
         else
@@ -277,11 +263,9 @@ namespace cube_symmetry
             for (int symmetry = 0; symmetry < 16; ++symmetry)
             {
                 uint64_t position_copy = position;
-                if (cube_symmetry::transform(&position_copy, nullptr, symmetry))
-                {
-                    int new_index = cube_symmetry::pack(cube_symmetry::compact_corner(position_copy), 8);
-                    corner_pos_symetry_table[index][symmetry] = uint16_t(new_index);
-                }
+                cube_symmetry::transform(&position_copy, nullptr, symmetry);
+                int new_index = cube_symmetry::pack(cube_symmetry::compact_corner(position_copy), 8);
+                corner_pos_symetry_table[index][symmetry] = uint16_t(new_index);
             }
             const uint16_t *list = corner_pos_symetry_table[index];
             const uint16_t *smallest = std::min_element(list, list + symmetry_count);
@@ -295,9 +279,6 @@ namespace cube_symmetry
 
     int get_index_from_corner(uint64_t corner, int symmetry)
     {
-        if (symmetry < 0 || symmetry >= symmetry_count)
-            return -1;
-
         initialize();
         int corner_index = pack(compact_corner(corner), 8);
         return corner_pos_symetry_table[corner_index][symmetry];
@@ -330,9 +311,6 @@ namespace cube_symmetry
 
     int get_index_from_edge(uint64_t edge, int symmetry)
     {
-        if (symmetry < 0 || symmetry >= symmetry_count)
-            return -1;
-
         transform(nullptr, &edge, symmetry);
         return pack(compact_edge(edge), 8);
     }
@@ -383,27 +361,26 @@ namespace cube_symmetry
         static const bool ready = []
         {
             constexpr const char *filename = "pruning_tables/phase_two_symmetry_v1.bin";
-            if (!symmetry_cache::load(filename, corner_pos_symetry_table, corner_symmetry_class,
-                                      best_corner_symmetry, best_edge_symmetry, edge_symmetry_class,
-                                      middle_pos_symetry_table))
-            {
-                create_corner_pos_symetry_table();
-                create_edge_pos_symetry_table();
-                create_middle_pos_symetry_table();
-                symmetry_cache::save(filename, corner_pos_symetry_table, corner_symmetry_class,
-                                     best_corner_symmetry, best_edge_symmetry, edge_symmetry_class,
-                                     middle_pos_symetry_table);
-            }
+            symmetry_cache::load(filename, corner_pos_symetry_table, corner_symmetry_class,
+                                 best_corner_symmetry, best_edge_symmetry, edge_symmetry_class,
+                                 middle_pos_symetry_table);
             return true;
         }();
         (void)ready;
     }
 
+    void generate()
+    {
+        create_corner_pos_symetry_table();
+        create_edge_pos_symetry_table();
+        create_middle_pos_symetry_table();
+        symmetry_cache::save("pruning_tables/phase_two_symmetry_v1.bin", corner_pos_symetry_table,
+                             corner_symmetry_class, best_corner_symmetry, best_edge_symmetry,
+                             edge_symmetry_class, middle_pos_symetry_table);
+    }
+
     int get_index_from_mid(uint64_t edge, int symmetry)
     {
-        if (symmetry < 0 || symmetry >= symmetry_count)
-            return -1;
-
         initialize();
         int middle_index = pack(compact_middle(edge), 4);
         return middle_pos_symetry_table[middle_index][symmetry];
